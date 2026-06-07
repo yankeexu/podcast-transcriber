@@ -33,3 +33,18 @@ Thumbs.db
 # 生产构建文件
 dist/
 build/
+
+# Python virtual environment
+venv/
+__pycache__/
+*.pyc
+
+# Data & runtime files
+data/
+音频文件/
+
+# Office temp files
+*.docx.bak
+
+# macOS
+.DS_Store

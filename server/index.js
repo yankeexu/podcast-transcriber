@@ -11,6 +11,7 @@ const { downloadPodcastAudio } = require('./services/podcastService');
 const { getAudioFiles, estimateAudioDuration } = require('./services/audioInfoService');
 const { cleanupAudioFiles } = require('./utils/fileSaver');
 const { formatSizeKB, formatSizeMB, estimateAudioDurationFromSize } = require('./utils/formatUtils');
+const { getSubscriptions, addSubscription, deleteSubscription, getLatestEpisode, refreshSubscription } = require('./services/subscriptionService');
 
 const app = express();
 const DEFAULT_PORT = Number(process.env.PORT) || 3000;
@@ -86,6 +87,172 @@ function sendProgress(sessionId, progress, stage, stageText) {
     }
 }
 
+// ==================== 订阅管理 API ====================
+
+// 获取订阅列表（带最新一期信息刷新）
+app.get('/api/subscriptions', async (req, res) => {
+    try {
+        const subscriptions = getSubscriptions();
+        // 串行刷新每个订阅的最新一期，避免触发 429 限流
+        const refreshed = [];
+        for (let i = 0; i < subscriptions.length; i++) {
+            const sub = subscriptions[i];
+            const result = await refreshSubscription(sub);
+            refreshed.push(result);
+            // 批次间加短暂延迟
+            if (i < subscriptions.length - 1) {
+                await new Promise(resolve => setTimeout(resolve, 300));
+            }
+        }
+        res.json({ success: true, subscriptions: refreshed });
+    } catch (error) {
+        console.error('获取订阅列表失败:', error);
+        res.status(500).json({ success: false, error: '获取订阅列表失败' });
+    }
+});
+
+// 添加订阅
+app.post('/api/subscriptions', async (req, res) => {
+    try {
+        const { name, url } = req.body;
+        if (!name || !url) {
+            return res.status(400).json({ success: false, error: '名称和链接是必需的' });
+        }
+
+        // 验证链接是否可解析
+        try {
+            const { resolveRssUrl } = require('./services/subscriptionService');
+            await resolveRssUrl({ name, url });
+        } catch (validationError) {
+            return res.status(400).json({
+                success: false,
+                error: `链接验证失败: ${validationError.message}`
+            });
+        }
+
+        const subscription = addSubscription(name, url);
+        res.json({ success: true, subscription });
+    } catch (error) {
+        console.error('添加订阅失败:', error);
+        res.status(500).json({ success: false, error: '添加订阅失败' });
+    }
+});
+
+// 删除订阅
+app.delete('/api/subscriptions/:id', (req, res) => {
+    try {
+        const success = deleteSubscription(req.params.id);
+        if (!success) {
+            return res.status(404).json({ success: false, error: '订阅未找到' });
+        }
+        res.json({ success: true });
+    } catch (error) {
+        console.error('删除订阅失败:', error);
+        res.status(500).json({ success: false, error: '删除订阅失败' });
+    }
+});
+
+// 获取订阅的最新一期
+app.get('/api/subscriptions/:id/latest', async (req, res) => {
+    try {
+        const subscriptions = getSubscriptions();
+        const subscription = subscriptions.find(s => s.id === req.params.id);
+        if (!subscription) {
+            return res.status(404).json({ success: false, error: '订阅未找到' });
+        }
+        const info = await getLatestEpisode(subscription);
+        res.json({ success: true, ...info });
+    } catch (error) {
+        console.error('获取最新一期失败:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// 处理订阅的最新一期
+app.post('/api/subscriptions/:id/process-latest', async (req, res) => {
+    try {
+        const subscriptions = getSubscriptions();
+        const subscription = subscriptions.find(s => s.id === req.params.id);
+        if (!subscription) {
+            return res.status(404).json({ success: false, error: '订阅未找到' });
+        }
+
+        const { operation = 'transcribe_summarize', audioLanguage = 'auto', outputLanguage = 'zh', sessionId } = req.body;
+        const info = await getLatestEpisode(subscription);
+        const latestUrl = info.latestEpisode.audioUrl;
+        const podcastTitle = info.latestEpisode.title || subscription.name;
+
+        // 复用下载+处理逻辑
+        if (sessionId) {
+            const stageText = outputLanguage === 'zh' ? '处理音频' : 'Processing Audio';
+            sendProgress(sessionId, 10, 'download', stageText);
+        }
+
+        // 下载音频
+        const podcastInfo = await downloadPodcastAudio(latestUrl);
+        if (!podcastInfo || !podcastInfo.audioFilePath) {
+            return res.status(400).json({
+                success: false,
+                error: '无法下载音频文件，请检查链接是否有效'
+            });
+        }
+
+        const originalAudioPath = podcastInfo.audioFilePath;
+
+        if (sessionId) {
+            const stageText = outputLanguage === 'zh' ? '处理音频' : 'Processing Audio';
+            sendProgress(sessionId, 20, 'download', stageText);
+        }
+
+        const estimatedDuration = await estimateAudioDuration(originalAudioPath);
+        const audioFiles = await getAudioFiles(originalAudioPath);
+        const shouldSummarize = operation === 'transcribe_summarize';
+
+        if (sessionId) {
+            const stageText = outputLanguage === 'zh' ? '转录' : 'Transcription';
+            sendProgress(sessionId, 30, 'transcription', stageText);
+        }
+
+        const result = await processAudioWithOpenAI(
+            audioFiles,
+            shouldSummarize,
+            outputLanguage,
+            tempDir,
+            audioLanguage,
+            latestUrl,
+            sessionId,
+            sendProgress,
+            podcastTitle,
+            req.body.diarize || false
+        );
+
+        const savedFiles = result.savedFiles || [];
+        cleanupAudioFiles(originalAudioPath, audioFiles);
+
+        if (sessionId) {
+            const stageText = outputLanguage === 'zh' ? '处理完成' : 'Complete';
+            sendProgress(sessionId, 100, 'complete', stageText);
+        }
+
+        res.json({
+            success: true,
+            data: {
+                ...result,
+                podcastTitle: podcastTitle,
+                estimatedDuration: estimatedDuration,
+                actualDuration: result.audioDuration || result.duration,
+                savedFiles: savedFiles,
+                sourceSubscription: subscription.name,
+                episodeTitle: info.latestEpisode.title,
+                episodeUrl: latestUrl
+            }
+        });
+    } catch (error) {
+        console.error('处理最新一期失败:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
 // API路由
 app.post('/api/process-podcast', async (req, res) => {
     try {
@@ -157,7 +324,7 @@ app.post('/api/process-podcast', async (req, res) => {
             sendProgress(sessionId, 30, 'transcription', stageText);
         }
         
-        const result = await processAudioWithOpenAI(audioFiles, shouldSummarize, outputLanguage, tempDir, audioLanguage, url, sessionId, sendProgress, podcastTitle);
+        const result = await processAudioWithOpenAI(audioFiles, shouldSummarize, outputLanguage, tempDir, audioLanguage, url, sessionId, sendProgress, podcastTitle, req.body.diarize || false);
 
         // 步骤4: 获取保存的文件信息
         const savedFiles = result.savedFiles || [];
@@ -236,7 +403,7 @@ app.post('/api/process-local-file', async (req, res) => {
         
         // 使用本地Whisper处理音频
         console.log(`🤖 本地转录处理文件: ${filename}`);
-        const result = await processAudioWithOpenAI([filePath], shouldSummarize, outputLanguage, tempDir, audioLanguage, null);
+        const result = await processAudioWithOpenAI([filePath], shouldSummarize, outputLanguage, tempDir, req.body.audioLanguage || null, null, null, null, null, req.body.diarize || false);
 
         // 获取保存的文件信息
         const savedFiles = result.savedFiles || [];

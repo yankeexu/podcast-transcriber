@@ -1,57 +1,153 @@
 #!/usr/bin/env python3
 """
 本地Faster-Whisper转录脚本
-支持单文件和批量转录
+支持单文件和批量转录，可选说话人分离（Speaker Diarization）
 """
 
 import sys
 import json
 import argparse
+import os
 import time
 from pathlib import Path
 from faster_whisper import WhisperModel
 
+
+def run_diarization(audio_path, diarization_model):
+    """
+    对音频文件进行说话人分离
+
+    Args:
+        audio_path: 音频文件路径
+        diarization_model: pyannote diarization pipeline
+
+    Returns:
+        list: 说话人分段列表，每项包含 start, end, speaker
+    """
+    print(f"🔊 正在进行说话人分离...", file=sys.stderr)
+    diarization = diarization_model(audio_path)
+
+    segments = []
+    for turn, _, speaker in diarization.itertracks(yield_label=True):
+        segments.append({
+            "start": turn.start,
+            "end": turn.end,
+            "speaker": speaker
+        })
+
+    print(f"✅ 说话人分离完成，共识别 {len(segments)} 个说话人片段", file=sys.stderr)
+    return segments
+
+
+def assign_speakers_to_segments(whisper_segments, diarization_segments):
+    """
+    将说话人标签分配给Whisper转录片段
+    通过时间戳重叠匹配：对于每个Whisper片段，找到重叠最多的说话人片段
+
+    Args:
+        whisper_segments: Whisper转录片段列表
+        diarization_segments: 说话人分离片段列表
+
+    Returns:
+        list: 带说话人标签的转录片段
+    """
+    for ws in whisper_segments:
+        mid = (ws["start"] + ws["end"]) / 2.0
+        best_speaker = None
+        best_overlap = 0
+
+        for ds in diarization_segments:
+            # 计算重叠
+            overlap_start = max(ws["start"], ds["start"])
+            overlap_end = min(ws["end"], ds["end"])
+            overlap = max(0, overlap_end - overlap_start)
+
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_speaker = ds["speaker"]
+
+        # 如果有足够的重叠，分配说话人标签
+        if best_speaker is not None and best_overlap > 0:
+            ws["speaker"] = best_speaker
+        else:
+            ws["speaker"] = "UNKNOWN"
+
+    # 将说话人标签标准化为连续编号
+    speaker_map = {}
+    counter = 0
+    for ws in whisper_segments:
+        spk = ws.get("speaker", "UNKNOWN")
+        if spk not in speaker_map:
+            speaker_map[spk] = counter
+            counter += 1
+        ws["speaker"] = f"SPEAKER_{speaker_map[spk]:02d}"
+
+    return whisper_segments, speaker_map
+
 class LocalWhisperTranscriber:
-    def __init__(self, model_size="base", device="cpu", compute_type="int8"):
+    def __init__(self, model_size="base", device="cpu", compute_type="int8", diarize=False):
         """
         初始化Faster-Whisper模型
-        
+
         Args:
             model_size: 模型大小 ("tiny", "base", "small", "medium", "large-v3")
             device: 设备类型 ("cpu", "cuda")
             compute_type: 计算类型 ("int8", "int16", "float16", "float32")
+            diarize: 是否进行说话人分离
         """
         print(f"🔄 正在加载Whisper模型: {model_size}", file=sys.stderr)
         self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
         print(f"✅ 模型加载完成", file=sys.stderr)
 
+        self.diarize = diarize
+        self.diarization_model = None
+        if diarize:
+            try:
+                from pyannote.audio import Pipeline
+                hf_token = os.environ.get("HF_TOKEN")
+                if not hf_token:
+                    print(f"⚠️ 未设置HF_TOKEN环境变量，说话人分离功能不可用", file=sys.stderr)
+                    self.diarize = False
+                    return
+                print(f"🔊 正在加载pyannote说话人分离模型...", file=sys.stderr)
+                self.diarization_model = Pipeline.from_pretrained(
+                    "pyannote/speaker-diarization-3.1",
+                    token=hf_token
+                )
+                print(f"✅ 说话人分离模型加载完成", file=sys.stderr)
+            except Exception as e:
+                print(f"❌ 说话人分离模型加载失败: {e}", file=sys.stderr)
+                print(f"⚠️ 将跳过说话人分离功能", file=sys.stderr)
+                self.diarize = False
+                self.diarization_model = None
+
     def transcribe_file(self, audio_path, language=None):
         """
         转录单个音频文件
-        
+
         Args:
             audio_path: 音频文件路径
             language: 指定语言 (None为自动检测)
-        
+
         Returns:
             dict: 转录结果
         """
         try:
             print(f"🎤 开始转录: {audio_path}", file=sys.stderr)
             start_time = time.time()
-            
+
             # 执行转录
             segments, info = self.model.transcribe(
-                audio_path, 
+                audio_path,
                 language=language,
                 vad_filter=True,  # 启用语音活动检测
                 vad_parameters=dict(min_silence_duration_ms=500)
             )
-            
+
             # 收集所有片段
             transcript_segments = []
             full_text = ""
-            
+
             for segment in segments:
                 segment_dict = {
                     "start": segment.start,
@@ -60,9 +156,19 @@ class LocalWhisperTranscriber:
                 }
                 transcript_segments.append(segment_dict)
                 full_text += segment.text.strip() + " "
-            
+
+            # 如果启用了说话人分离，分配说话人标签
+            speaker_count = 0
+            if self.diarize and self.diarization_model is not None:
+                diarization_segments = run_diarization(audio_path, self.diarization_model)
+                transcript_segments, speaker_map = assign_speakers_to_segments(
+                    transcript_segments, diarization_segments
+                )
+                speaker_count = len(speaker_map)
+                print(f"🎙️ 共识别 {speaker_count} 位说话人", file=sys.stderr)
+
             duration = time.time() - start_time
-            
+
             result = {
                 "success": True,
                 "file": str(audio_path),
@@ -71,9 +177,11 @@ class LocalWhisperTranscriber:
                 "language": info.language,
                 "language_probability": info.language_probability,
                 "duration": info.duration,
-                "processing_time": round(duration, 2)
+                "processing_time": round(duration, 2),
+                "diarization": self.diarize,
+                "speaker_count": speaker_count,
             }
-            
+
             print(f"✅ 转录完成: {duration:.1f}秒", file=sys.stderr)
             return result
             
@@ -110,24 +218,27 @@ class LocalWhisperTranscriber:
         
         return results
 
-def format_transcript_as_markdown(transcript_text, podcast_title=None, original_filename=None, source_url=None):
+def format_transcript_as_markdown(transcript_text, segments=None, podcast_title=None, original_filename=None, source_url=None, diarization=False, speaker_count=0):
     """
     将转录文本格式化为Markdown
-    
+
     Args:
         transcript_text: 原始转录文本
+        segments: 带说话人标签的片段列表（可选）
         podcast_title: 播客标题
         original_filename: 原始音频文件名
         source_url: 播客来源链接
-    
+        diarization: 是否包含说话人分离信息
+        speaker_count: 识别到的说话人数
+
     Returns:
         str: 格式化的Markdown内容
     """
     from datetime import datetime
-    
+
     # 获取当前时间
     current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    
+
     # 优先使用播客标题，否则使用文件名
     if podcast_title:
         title = f"# 📝 {podcast_title}"
@@ -136,35 +247,68 @@ def format_transcript_as_markdown(transcript_text, podcast_title=None, original_
         title = f"# 📝 {audio_name}"
     else:
         title = "# 📝 Podcast转录"
-    
+
+    # 说话人信息
+    speaker_section = ""
+    if diarization and speaker_count > 0 and segments:
+        # 收集所有说话人
+        speakers_seen = set()
+        speaker_lines = []
+        for seg in segments:
+            spk = seg.get("speaker")
+            if spk and spk not in speakers_seen:
+                speakers_seen.add(spk)
+                start_min = int(seg["start"]) // 60
+                start_sec = int(seg["start"]) % 60
+                speaker_lines.append(f"- **{spk}**: 首次出现于 [{start_min:02d}:{start_sec:02d}]")
+        if speaker_lines:
+            speaker_section = f"\n\n## 👥 说话人识别\n\n共识别 {speaker_count} 位说话人\n\n" + "\n".join(speaker_lines) + "\n"
+
+    # 带说话人标签的转录正文
+    if diarization and segments:
+        body = ""
+        for seg in segments:
+            spk = seg.get("speaker", "SPEAKER_00")
+            start_min = int(seg["start"]) // 60
+            start_sec = int(seg["start"]) % 60
+            body += f"**{spk}** [{start_min:02d}:{start_sec:02d}] {seg['text']}\n\n"
+    else:
+        body = transcript_text
+
     # 添加source链接（如果提供）
     source_section = f"\n\n---\n\n**Source:** {source_url}" if source_url else ""
-    
-    markdown_content = f"""{title}
 
-{transcript_text}{source_section}
+    markdown_content = f"""{title}{speaker_section}
+
+---
+
+{body}{source_section}
 """
-    
+
     return markdown_content
 
-def save_transcript_to_file(transcript_text, save_dir, file_prefix=None, original_filename=None, source_url=None, podcast_title=None):
+def save_transcript_to_file(transcript_text, save_dir, segments=None, file_prefix=None, original_filename=None, source_url=None, podcast_title=None, diarization=False, speaker_count=0):
     """
     保存转录文本到文件
-    
+
     Args:
         transcript_text: 转录文本
         save_dir: 保存目录
+        segments: 带说话人标签的片段列表（可选）
         file_prefix: 文件前缀
         original_filename: 原始音频文件名
         source_url: 播客来源链接
-    
+        podcast_title: 播客标题
+        diarization: 是否包含说话人分离信息
+        speaker_count: 识别到的说话人数
+
     Returns:
         dict: 保存的文件信息
     """
     try:
         save_path = Path(save_dir)
         save_path.mkdir(parents=True, exist_ok=True)
-        
+
         # 生成文件名
         if file_prefix:
             filename = f"{file_prefix}_transcript.md"
@@ -175,29 +319,33 @@ def save_transcript_to_file(transcript_text, save_dir, file_prefix=None, origina
         else:
             timestamp = int(time.time())
             filename = f"transcript_{timestamp}.md"
-        
+
         file_path = save_path / filename
-        
+
         # 格式化为Markdown
-        markdown_content = format_transcript_as_markdown(transcript_text, podcast_title, original_filename, source_url)
-        
+        markdown_content = format_transcript_as_markdown(
+            transcript_text, segments=segments, podcast_title=podcast_title,
+            original_filename=original_filename, source_url=source_url,
+            diarization=diarization, speaker_count=speaker_count
+        )
+
         # 保存文件
         with open(file_path, 'w', encoding='utf-8') as f:
             f.write(markdown_content)
-        
+
         # 获取文件信息
         file_size = file_path.stat().st_size
-        
+
         file_info = {
             "type": "transcript",
             "filename": filename,
             "path": str(file_path),
             "size": file_size
         }
-        
+
         print(f"📄 转录文本已保存: {file_path} ({file_size/1024:.1f}KB)", file=sys.stderr)
         return file_info
-        
+
     except Exception as e:
         print(f"❌ 保存转录文件失败: {e}", file=sys.stderr)
         return None
@@ -205,23 +353,25 @@ def save_transcript_to_file(transcript_text, save_dir, file_prefix=None, origina
 def main():
     parser = argparse.ArgumentParser(description="本地Faster-Whisper音频转录")
     parser.add_argument("files", nargs="+", help="音频文件路径")
-    parser.add_argument("--model", default="base", 
+    parser.add_argument("--model", default="base",
                        choices=["tiny", "base", "small", "medium", "large-v3"],
                        help="Whisper模型大小 (默认: base)")
     parser.add_argument("--language", help="指定语言代码 (如: zh, en)")
-    parser.add_argument("--device", default="cpu", 
+    parser.add_argument("--device", default="cpu",
                        choices=["cpu", "cuda"], help="计算设备")
     parser.add_argument("--compute-type", default="int8",
                        choices=["int8", "int16", "float16", "float32"],
                        help="计算精度")
+    parser.add_argument("--diarize", action="store_true",
+                       help="启用说话人分离（需要pyannote.audio）")
     parser.add_argument("--output", help="输出JSON文件路径")
     parser.add_argument("--save-transcript", help="直接保存转录文本到指定目录")
     parser.add_argument("--file-prefix", help="保存文件的前缀名称")
     parser.add_argument("--source-url", help="播客来源链接")
     parser.add_argument("--podcast-title", help="播客标题")
-    
+
     args = parser.parse_args()
-    
+
     # 验证文件存在
     audio_files = []
     for file_path in args.files:
@@ -230,39 +380,53 @@ def main():
             print(f"❌ 文件不存在: {file_path}", file=sys.stderr)
             sys.exit(1)
         audio_files.append(str(path.absolute()))
-    
+
     try:
         # 初始化转录器
         transcriber = LocalWhisperTranscriber(
             model_size=args.model,
             device=args.device,
-            compute_type=args.compute_type.replace("-", "_")
+            compute_type=args.compute_type.replace("-", "_"),
+            diarize=args.diarize
         )
-        
+
         # 执行转录
         if len(audio_files) == 1:
             result = transcriber.transcribe_file(audio_files[0], args.language)
         else:
             result = transcriber.transcribe_multiple(audio_files, args.language)
-        
+
         # 处理转录文本保存
         saved_files = []
         if args.save_transcript and isinstance(result, dict) and result.get('success') and result.get('text'):
             file_info = save_transcript_to_file(
                 transcript_text=result['text'],
                 save_dir=args.save_transcript,
+                segments=result.get('segments'),
                 file_prefix=args.file_prefix,
                 original_filename=audio_files[0] if len(audio_files) == 1 else None,
                 source_url=args.source_url,
-                podcast_title=args.podcast_title
+                podcast_title=args.podcast_title,
+                diarization=result.get('diarization', False),
+                speaker_count=result.get('speaker_count', 0)
             )
             if file_info:
                 saved_files.append(file_info)
-        
+
+        # 如果启用了说话人分离，生成带说话人标签的文本
+        if isinstance(result, dict) and result.get('diarization') and result.get('segments'):
+            speaker_text = ""
+            for seg in result['segments']:
+                spk = seg.get("speaker", "SPEAKER_00")
+                start_min = int(seg["start"]) // 60
+                start_sec = int(seg["start"]) % 60
+                speaker_text += f"**{spk}** [{start_min:02d}:{start_sec:02d}] {seg['text']}\n\n"
+            result['speaker_text'] = speaker_text.strip()
+
         # 在结果中添加保存的文件信息
         if isinstance(result, dict):
             result['savedFiles'] = saved_files
-        
+
         # 输出结果
         if args.output:
             with open(args.output, 'w', encoding='utf-8') as f:
@@ -271,7 +435,7 @@ def main():
         else:
             # 输出到stdout
             print(json.dumps(result, ensure_ascii=False))
-    
+
     except KeyboardInterrupt:
         print("\n⚠️ 转录被用户中断", file=sys.stderr)
         sys.exit(1)

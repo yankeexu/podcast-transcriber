@@ -34,6 +34,10 @@ const translations = {
         remainingTime: "预计还需",
         minutes: "分钟",
         almostDone: "即将完成...",
+        diarizeLabel: "说话人分离",
+        diarizeEnabled: "已启用",
+        diarizeDisabled: "未启用",
+        speakerCount: "识别说话人",
         langFlag: "🇨🇳",
         langText: "中文"
     },
@@ -71,6 +75,10 @@ const translations = {
         remainingTime: "Estimated",
         minutes: "minutes remaining",
         almostDone: "Almost done...",
+        diarizeLabel: "Speaker Diarization",
+        diarizeEnabled: "Enabled",
+        diarizeDisabled: "Disabled",
+        speakerCount: "Speakers detected",
         langFlag: "🇺🇸",
         langText: "English"
     }
@@ -166,6 +174,216 @@ function updateUI() {
 
 }
 
+// ==================== 订阅管理 ====================
+
+// 切换订阅表单显示
+function toggleSubscriptionForm() {
+    const form = document.getElementById('subscriptionForm');
+    form.classList.toggle('hidden');
+    if (!form.classList.contains('hidden')) {
+        document.getElementById('subName').focus();
+    }
+}
+
+// 添加订阅
+async function addSubscription() {
+    const nameInput = document.getElementById('subName');
+    const urlInput = document.getElementById('subUrl');
+    const name = nameInput.value.trim();
+    const url = urlInput.value.trim();
+
+    if (!name || !url) {
+        alert(currentLang === 'zh' ? '请填写名称和链接' : 'Please enter name and URL');
+        return;
+    }
+
+    const saveBtn = document.getElementById('saveSubText');
+    const originalText = saveBtn.textContent;
+    saveBtn.textContent = currentLang === 'zh' ? '保存中...' : 'Saving...';
+    saveBtn.disabled = true;
+
+    try {
+        const response = await fetch('/api/subscriptions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, url })
+        });
+        const result = await response.json();
+
+        if (result.success) {
+            nameInput.value = '';
+            urlInput.value = '';
+            toggleSubscriptionForm();
+            await refreshSubscriptions();
+        } else {
+            alert(result.error || '添加失败');
+        }
+    } catch (error) {
+        console.error('添加订阅失败:', error);
+        alert(currentLang === 'zh' ? '添加失败，请检查网络' : 'Failed to add subscription');
+    } finally {
+        saveBtn.textContent = originalText;
+        saveBtn.disabled = false;
+    }
+}
+
+// 删除订阅
+async function deleteSubscription(id) {
+    const confirmMsg = currentLang === 'zh' ? '确定要删除这个订阅吗？' : 'Are you sure you want to delete this subscription?';
+    if (!confirm(confirmMsg)) return;
+
+    try {
+        const response = await fetch(`/api/subscriptions/${id}`, { method: 'DELETE' });
+        if (response.ok) {
+            await refreshSubscriptions();
+        }
+    } catch (error) {
+        console.error('删除订阅失败:', error);
+    }
+}
+
+// 刷新订阅列表
+async function refreshSubscriptions() {
+    const list = document.getElementById('subscriptionList');
+    const refreshBtn = document.getElementById('refreshSubBtn');
+    refreshBtn.disabled = true;
+
+    try {
+        const response = await fetch('/api/subscriptions');
+        const result = await response.json();
+        renderSubscriptions(result.subscriptions || []);
+    } catch (error) {
+        console.error('获取订阅列表失败:', error);
+        list.innerHTML = `<div class="text-center py-4 text-red-500">${currentLang === 'zh' ? '获取订阅列表失败' : 'Failed to load subscriptions'}</div>`;
+    } finally {
+        refreshBtn.disabled = false;
+    }
+}
+
+// 渲染订阅列表
+function renderSubscriptions(subscriptions) {
+    const list = document.getElementById('subscriptionList');
+
+    if (!subscriptions || subscriptions.length === 0) {
+        list.innerHTML = `<div class="text-center py-8 text-slate-500" id="emptySubText">${currentLang === 'zh' ? '暂无订阅，点击右上角添加你喜欢的播客' : 'No subscriptions yet. Click + to add your favorite podcasts'}</div>`;
+        return;
+    }
+
+    list.innerHTML = subscriptions.map(sub => {
+        const latest = sub.latestEpisode;
+        const hasLatest = latest && latest.title;
+        const pubDate = hasLatest && latest.pubDate ? new Date(latest.pubDate).toLocaleDateString(currentLang === 'zh' ? 'zh-CN' : 'en-US') : '';
+        const isError = sub.status === 'error';
+
+        return `
+            <div class="bg-slate-50 rounded-xl p-4 border border-slate-200 hover:border-blue-300 transition-all">
+                <div class="flex items-start justify-between gap-3">
+                    <div class="flex-1 min-w-0">
+                        <div class="font-semibold text-slate-800 mb-1 truncate">${escapeHtml(sub.name)}</div>
+                        ${isError ? `
+                            <div class="text-sm text-red-500">${currentLang === 'zh' ? '刷新失败' : 'Refresh failed'}: ${escapeHtml(sub.errorMessage || '')}</div>
+                        ` : hasLatest ? `
+                            <div class="text-sm text-slate-600 truncate">
+                                <span class="text-blue-600 font-medium">${currentLang === 'zh' ? '最新' : 'Latest'}:</span> ${escapeHtml(latest.title)}
+                            </div>
+                            ${pubDate ? `<div class="text-xs text-slate-400 mt-0.5">${pubDate}</div>` : ''}
+                        ` : `
+                            <div class="text-sm text-slate-400">${currentLang === 'zh' ? '暂无节目信息' : 'No episodes found'}</div>
+                        `}
+                    </div>
+                    <div class="flex items-center gap-1 flex-shrink-0">
+                        <button
+                            type="button"
+                            onclick="processSubscriptionLatest('${sub.id}')"
+                            ${!hasLatest || isError ? 'disabled' : ''}
+                            class="text-sm px-3 py-1.5 rounded-lg font-medium transition-all ${(!hasLatest || isError) ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-gradient-to-r from-blue-500 to-cyan-500 text-white hover:shadow-md'}"
+                            title="${currentLang === 'zh' ? '处理最新一期' : 'Process latest episode'}"
+                        >
+                            ${currentLang === 'zh' ? '处理' : 'Process'}
+                        </button>
+                        <button
+                            type="button"
+                            onclick="deleteSubscription('${sub.id}')"
+                            class="text-sm px-2 py-1.5 text-slate-400 hover:text-red-500 transition-all"
+                            title="${currentLang === 'zh' ? '删除' : 'Delete'}"
+                        >
+                            🗑️
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+// 处理订阅的最新一期
+async function processSubscriptionLatest(subscriptionId) {
+    // 生成会话ID
+    const sessionId = 'session_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+
+    const data = {
+        operation: document.querySelector('input[name="operation"]:checked').value,
+        audioLanguage: document.getElementById('audioLanguage').value,
+        outputLanguage: document.getElementById('outputLanguage').value,
+        diarize: document.getElementById('diarizeToggle').checked,
+        sessionId: sessionId
+    };
+
+    // 找到对应的订阅URL并填充到输入框（可选）
+    showResults();
+    showLoadingWithProgress();
+
+    // 建立SSE连接
+    let eventSource = null;
+    try {
+        eventSource = new EventSource(`/api/progress/${sessionId}`);
+        setupProgressListener(eventSource);
+    } catch (sseError) {
+        console.warn('SSE连接失败:', sseError);
+    }
+
+    // 启动智能进度模拟
+    startProgressSimulation(null);
+
+    try {
+        const response = await fetch(`/api/subscriptions/${subscriptionId}/process-latest`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data)
+        });
+
+        stopProgressSimulation();
+
+        if (!response.ok) {
+            const err = await response.json();
+            throw new Error(err.error || `HTTP error! status: ${response.status}`);
+        }
+
+        const result = await response.json();
+
+        if (result.success) {
+            showResultsContent(result.data, data.operation);
+            // 把音频链接填充到主输入框方便用户查看
+            document.getElementById('podcastUrl').value = result.data.episodeUrl || '';
+        } else {
+            showError(result.error || 'Unknown error');
+        }
+    } catch (error) {
+        console.error('处理订阅失败:', error);
+        stopProgressSimulation();
+        showError(error.message);
+    } finally {
+        if (eventSource) eventSource.close();
+    }
+}
+
+function escapeHtml(text) {
+    if (!text) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
 // 表单提交处理
 async function processPodcast(event) {
     event.preventDefault();
@@ -181,6 +399,7 @@ async function processPodcast(event) {
         operation: formData.get('operation'),
         audioLanguage: document.getElementById('audioLanguage').value,
         outputLanguage: document.getElementById('outputLanguage').value,
+        diarize: document.getElementById('diarizeToggle').checked,
         sessionId: sessionId
     };
     
@@ -726,16 +945,27 @@ function showResultsContent(data, operation = 'transcribe_only') {
     document.getElementById('loadingState').classList.add('hidden');
     document.getElementById('errorState').classList.add('hidden');
     document.getElementById('resultsContent').classList.remove('hidden');
-    
+
     // 显示播客标题（如果有）
     if (data.podcastTitle) {
         const podcastTitleSection = document.getElementById('podcastTitleSection');
         const podcastTitleText = document.getElementById('podcastTitleText');
-        
+
         podcastTitleText.textContent = data.podcastTitle;
         podcastTitleSection.classList.remove('hidden');
     }
-    
+
+    // 显示说话人信息（如果启用了说话人分离）
+    if (data.diarization && data.speakerCount > 0) {
+        const speakerSection = document.getElementById('podcastTitleSection');
+        if (speakerSection) {
+            const badge = document.createElement('span');
+            badge.className = 'inline-flex items-center gap-1.5 ml-3 px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-sm font-medium';
+            badge.innerHTML = `🎙️ <span id="speakerBadgeText">${translations[currentLang].speakerCount}: ${data.speakerCount}</span>`;
+            speakerSection.querySelector('#podcastTitleText').after(badge);
+        }
+    }
+
     // 准备标签页数据
     const tabs = [];
     
@@ -971,19 +1201,40 @@ function updateLanguageToggle() {
 document.addEventListener('DOMContentLoaded', function() {
     // 设置正确的语言属性
     document.documentElement.lang = currentLang === 'zh' ? 'zh-CN' : 'en';
-    
+
     // 根据浏览器语言设置总结语言的默认值
     const outputLanguageSelect = document.getElementById('outputLanguage');
     if (outputLanguageSelect) {
         outputLanguageSelect.value = currentLang; // 使用浏览器检测的语言
     }
-    
+
     updateUI();
     updateLanguageToggle();
-    
+
     // 设置操作类型监听器
     setupOperationTypeListeners();
+
+    // 设置说话人分离开关监听器
+    setupDiarizeToggleListener();
+
+    // 加载订阅列表
+    refreshSubscriptions();
 });
+
+// 说话人分离开关监听
+function setupDiarizeToggleListener() {
+    const toggle = document.getElementById('diarizeToggle');
+    const status = document.getElementById('diarizeStatus');
+    if (toggle && status) {
+        toggle.addEventListener('change', function() {
+            if (this.checked) {
+                status.textContent = translations[currentLang].diarizeEnabled;
+            } else {
+                status.textContent = translations[currentLang].diarizeDisabled;
+            }
+        });
+    }
+}
 
 // 移除了自动检查已完成文件的功能，让用户每次都有干净的开始
 

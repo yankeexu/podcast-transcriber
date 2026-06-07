@@ -81,9 +81,10 @@ const openai = new OpenAI({
  * @param {Array|string} audioFiles - 音频文件路径数组或单个路径
  * @param {boolean} shouldSummarize - 是否需要总结
  * @param {string} outputLanguage - 输出语言
+ * @param {boolean} diarize - 是否启用说话人分离
  * @returns {Promise<Object>} - 处理结果
  */
-async function processAudioWithOpenAI(audioFiles, shouldSummarize = false, outputLanguage = 'zh', tempDir = null, audioLanguage = 'auto', originalUrl = null, sessionId = null, sendProgressCallback = null, podcastTitle = null) {
+async function processAudioWithOpenAI(audioFiles, shouldSummarize = false, outputLanguage = 'zh', tempDir = null, audioLanguage = 'auto', originalUrl = null, sessionId = null, sendProgressCallback = null, podcastTitle = null, diarize = false) {
     try {
         console.log(`🤖 开始音频处理 - OpenAI`);
         
@@ -102,7 +103,10 @@ async function processAudioWithOpenAI(audioFiles, shouldSummarize = false, outpu
             const scriptPath = path.join(__dirname, '..', 'whisper_transcribe.py');
             const filePrefix = generateFilePrefix('raw', podcastTitle || 'Untitled');
             const venvPython = path.join(__dirname, '..', '..', 'venv', 'bin', 'python');
-            const command = `"${venvPython}" "${scriptPath}" "${files[0]}" --model ${process.env.WHISPER_MODEL || 'base'} --save-transcript "${tempDir}" --file-prefix "${filePrefix}" --podcast-title "${podcastTitle || 'Untitled'}" --source-url "${originalUrl || ''}"`;
+            let command = `"${venvPython}" "${scriptPath}" "${files[0]}" --model ${process.env.WHISPER_MODEL || 'base'} --save-transcript "${tempDir}" --file-prefix "${filePrefix}" --podcast-title "${podcastTitle || 'Untitled'}" --source-url "${originalUrl || ''}"`;
+            if (diarize) {
+                command += ' --diarize';
+            }
             
             console.log(`🎤 Python脚本转录并保存: ${path.basename(files[0])}`);
             console.log(`⚙️ 执行命令: ${command}`);
@@ -125,7 +129,13 @@ async function processAudioWithOpenAI(audioFiles, shouldSummarize = false, outpu
             
             transcript = result.text || '';
             savedFiles = result.savedFiles || [];
-            
+
+            // 如果启用了说话人分离，使用带说话人标签的文本
+            if (result.speaker_text) {
+                transcript = result.speaker_text;
+                console.log(`🎙️ 说话人分离已启用: ${result.speaker_count || 0} 位说话人`);
+            }
+
             // 获取检测到的语言信息
             result.detectedLanguage = result.language || audioLanguage || 'auto';
             
@@ -263,6 +273,9 @@ async function processAudioWithOpenAI(audioFiles, shouldSummarize = false, outpu
                 detectedLanguage: result.detectedLanguage,
                 needsTranslation: result.needsTranslation || false,
                 audioDuration: result.audioDuration, // 从Whisper获取的真实音频时长
+                diarization: result.diarization || false,
+                speakerCount: result.speaker_count || 0,
+                segments: result.segments || [],
                 savedFiles: savedFiles
             };
             
@@ -434,21 +447,26 @@ async function transcribeMultipleAudios(audioFiles, outputLanguage, shouldSaveDi
  * 使用本地Faster-Whisper转录音频
  * @param {string} audioPath - 音频文件路径
  * @param {string} language - 语言代码（可选）
+ * @param {boolean} diarize - 是否启用说话人分离
  * @returns {Promise<string>} - 转录文本
  */
-async function transcribeAudioLocal(audioPath, language = null, shouldSaveDirectly = false, tempDir = null, originalUrl = null) {
+async function transcribeAudioLocal(audioPath, language = null, shouldSaveDirectly = false, tempDir = null, originalUrl = null, diarize = false) {
     try {
         console.log(`🎤 本地转录: ${path.basename(audioPath)}`);
-        
+
         // 构建Python命令
         const scriptPath = path.join(__dirname, '..', 'whisper_transcribe.py');
         const venvPython = path.join(__dirname, '..', '..', 'venv', 'bin', 'python');
         let command = `"${venvPython}" "${scriptPath}" "${audioPath}" --model ${WHISPER_MODEL}`;
-        
+
         if (language) {
             command += ` --language ${language}`;
         }
-        
+
+        if (diarize) {
+            command += ' --diarize';
+        }
+
         // 如果需要直接保存转录文本
         if (shouldSaveDirectly && tempDir) {
             const timestamp = Date.now();
@@ -494,6 +512,9 @@ async function transcribeAudioLocal(audioPath, language = null, shouldSaveDirect
                 language: result.language,
                 processing_time: result.processing_time,
                 audioDuration: result.duration, // 从Whisper获取的真实音频时长
+                diarization: result.diarization || false,
+                speaker_count: result.speaker_count || 0,
+                segments: result.segments || [],
                 whisperInfo: {
                     duration: result.duration,
                     language: result.language,
@@ -605,7 +626,7 @@ Original transcript text:
 ${rawTranscript}`;
 
         const response = await openai.chat.completions.create({
-            model: 'gpt-3.5-turbo',
+            model: process.env.OPENAI_MODEL || 'gpt-3.5-turbo',
             messages: [
                 {
                     role: 'system',
@@ -684,7 +705,7 @@ Requirements:
 Please output the optimized text directly in the original language without any explanations or annotations.`;
 
         const response = await openai.chat.completions.create({
-            model: "gpt-4",
+            model: process.env.OPENAI_MODEL || "gpt-4",
             messages: [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: rawTranscript }
@@ -858,7 +879,7 @@ async function generateDirectSummary(transcript, outputLanguage) {
     const systemPrompt = getSystemPromptByLanguage(outputLanguage);
 
         const response = await openai.chat.completions.create({
-            model: "gpt-4",
+            model: process.env.OPENAI_MODEL || "gpt-4",
             messages: [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: transcript }
@@ -1030,7 +1051,7 @@ async function generateChunkSummary(chunkText, outputLanguage) {
     const systemPrompt = getChunkSummaryPrompt(outputLanguage);
 
     const response = await openai.chat.completions.create({
-        model: "gpt-4",
+        model: process.env.OPENAI_MODEL || "gpt-4o",
         messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: chunkText }
@@ -1122,7 +1143,7 @@ async function generateFinalSummary(combinedSummary, outputLanguage) {
     const systemPrompt = getFinalSummaryPrompt(outputLanguage);
 
     const response = await openai.chat.completions.create({
-                model: "gpt-4",
+                model: process.env.OPENAI_MODEL || "gpt-4o",
                 messages: [
             { role: "system", content: systemPrompt },
                     { role: "user", content: combinedSummary }
@@ -1199,7 +1220,7 @@ Original transcript text:
 ${chunkText}`;
 
         const response = await openai.chat.completions.create({
-            model: 'gpt-3.5-turbo',
+            model: process.env.OPENAI_MODEL || 'gpt-3.5-turbo',
             messages: [
                 {
                     role: 'system',
@@ -1662,7 +1683,7 @@ async function translateDirect(transcript, sourceName, targetName) {
 ${transcript}`;
 
     const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: process.env.OPENAI_MODEL || "gpt-4o",
         messages: [
             {
                 role: "user",

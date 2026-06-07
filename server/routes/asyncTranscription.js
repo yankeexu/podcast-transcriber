@@ -20,7 +20,7 @@ const tasks = new Map();
  */
 router.post('/start', async (req, res) => {
     try {
-        const { filename, operation = 'transcribe_only', outputLanguage = 'zh' } = req.body;
+        const { filename, operation = 'transcribe_only', outputLanguage = 'zh', diarize = false } = req.body;
         
         if (!filename) {
             return res.status(400).json({
@@ -51,21 +51,22 @@ router.post('/start', async (req, res) => {
             filename,
             operation,
             outputLanguage,
+            diarize,
             startTime: new Date(),
             result: null,
             error: null,
             savedFiles: []
         });
-        
+
         // 立即返回任务ID，不等待处理完成
         res.json({
             success: true,
             taskId,
             message: '转录任务已启动，请使用任务ID查询进度'
         });
-        
+
         // 异步处理转录
-        processTranscriptionAsync(taskId, filePath, operation === 'transcribe_summarize', outputLanguage);
+        processTranscriptionAsync(taskId, filePath, operation === 'transcribe_summarize', outputLanguage, diarize);
         
     } catch (error) {
         console.error('启动转录任务失败:', error);
@@ -169,20 +170,20 @@ router.delete('/:taskId', (req, res) => {
 /**
  * 异步处理转录任务
  */
-async function processTranscriptionAsync(taskId, filePath, shouldSummarize, outputLanguage) {
+async function processTranscriptionAsync(taskId, filePath, shouldSummarize, outputLanguage, diarize = false) {
     const task = tasks.get(taskId);
     if (!task) return;
-    
+
     try {
         console.log(`🚀 开始异步转录任务: ${taskId}`);
-        
+
         // 更新任务状态
         task.status = 'processing';
         task.progress = 5;
-        
+
         // 执行转录
         console.log(`🎤 处理文件: ${task.filename}`);
-        const result = await processAudioWithOpenAI([filePath], shouldSummarize, outputLanguage, null, audioLanguage);
+        const result = await processAudioWithOpenAI([filePath], shouldSummarize, outputLanguage, null, null, null, null, null, null, diarize);
         
         task.progress = 80;
         

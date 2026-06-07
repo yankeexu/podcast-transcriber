@@ -253,6 +253,27 @@
             margin-bottom: 0.3rem !important;
         }
 
+        /* Speaker label styling */
+        #transcriptText.prose strong {
+            display: inline;
+        }
+        /* Colored speaker tags */
+        .speaker-tag {
+            display: inline-block;
+            padding: 1px 6px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            margin-right: 4px;
+            white-space: nowrap;
+        }
+        .speaker-0 { background: #dbeafe; color: #1d4ed8; }
+        .speaker-1 { background: #dcfce7; color: #15803d; }
+        .speaker-2 { background: #fef3c7; color: #b45309; }
+        .speaker-3 { background: #fce7f3; color: #be185d; }
+        .speaker-4 { background: #e0e7ff; color: #4338ca; }
+        .speaker-5 { background: #ccfbf1; color: #0f766e; }
+
     </style>
 </head>
 <body class="bg-gradient-to-br from-slate-50 to-blue-50 min-h-screen">
@@ -281,6 +302,79 @@
             <p class="text-lg text-slate-600" id="subtitle">
                 只需提供Podcast音频链接，即可获得高质量的文字转录和AI智能总结
             </p>
+        </div>
+
+        <!-- Subscription Section -->
+        <div class="glass rounded-2xl shadow-xl border border-white/20 p-6 mb-6">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-xl font-bold text-slate-800 flex items-center gap-2">
+                    <span>📻</span>
+                    <span id="subscriptionTitle">我的订阅</span>
+                </h2>
+                <div class="flex items-center gap-2">
+                    <button
+                        type="button"
+                        onclick="refreshSubscriptions()"
+                        class="text-sm text-blue-600 hover:text-blue-700 font-medium px-3 py-1.5 rounded-lg hover:bg-blue-50 transition-all"
+                        id="refreshSubBtn"
+                    >
+                        🔄 <span id="refreshSubText">刷新</span>
+                    </button>
+                    <button
+                        type="button"
+                        onclick="toggleSubscriptionForm()"
+                        class="text-sm bg-blue-600 text-white hover:bg-blue-700 font-medium px-3 py-1.5 rounded-lg transition-all"
+                        id="addSubBtn"
+                    >
+                        + <span id="addSubText">添加</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Add Subscription Form -->
+            <div id="subscriptionForm" class="hidden mb-4">
+                <div class="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+                        <input
+                            type="text"
+                            id="subName"
+                            placeholder="播客名称"
+                            class="md:col-span-1 px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                        >
+                        <input
+                            type="url"
+                            id="subUrl"
+                            placeholder="小宇宙/Apple Podcasts/RSS 链接"
+                            class="md:col-span-2 px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                        >
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button
+                            type="button"
+                            onclick="toggleSubscriptionForm()"
+                            class="px-4 py-2 text-sm text-slate-600 hover:text-slate-800 transition-all"
+                            id="cancelSubText"
+                        >
+                            取消
+                        </button>
+                        <button
+                            type="button"
+                            onclick="addSubscription()"
+                            class="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-all"
+                            id="saveSubText"
+                        >
+                            保存订阅
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Subscription List -->
+            <div id="subscriptionList" class="space-y-3">
+                <div class="text-center py-8 text-slate-500" id="emptySubText">
+                    暂无订阅，点击右上角添加你喜欢的播客
+                </div>
+            </div>
         </div>
 
         <!-- Main Form Card -->
@@ -328,7 +422,7 @@
                 </div>
 
                 <!-- Language Settings -->
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
                     <!-- Audio Language Detection -->
                     <div>
                         <label class="text-sm font-medium text-slate-700 mb-3 block" id="audioLangLabel">
@@ -361,6 +455,22 @@
                             <option value="fr" id="frenchOption">Français</option>
                             <option value="de" id="germanOption">Deutsch</option>
                         </select>
+                    </div>
+
+                    <!-- Speaker Diarization Toggle -->
+                    <div>
+                        <label class="text-sm font-medium text-slate-700 mb-3 block" id="diarizeLabel">
+                            说话人分离
+                        </label>
+                        <div class="flex items-center h-12">
+                            <label class="flex items-center cursor-pointer select-none">
+                                <input type="checkbox" id="diarizeToggle" class="hidden peer">
+                                <div class="w-11 h-6 bg-slate-300 rounded-full peer-checked:bg-blue-600 transition-colors relative">
+                                    <div class="w-5 h-5 bg-white rounded-full shadow-md absolute top-0.5 left-0.5 peer-checked:left-5.5 transition-all"></div>
+                                </div>
+                                <span class="ml-3 text-sm text-slate-600" id="diarizeStatus">未启用</span>
+                            </label>
+                        </div>
                     </div>
                 </div>
 
