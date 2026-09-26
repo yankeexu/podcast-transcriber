@@ -9,7 +9,7 @@ require('dotenv').config();
 const { processAudioWithOpenAI } = require('./services/openaiService');
 const { downloadPodcastAudio } = require('./services/podcastService');
 const { getAudioFiles, estimateAudioDuration } = require('./services/audioInfoService');
-const { cleanupAudioFiles } = require('./utils/fileSaver');
+const { cleanupAudioFiles, exportToBlogDir } = require('./utils/fileSaver');
 const { formatSizeKB, formatSizeMB, estimateAudioDurationFromSize } = require('./utils/formatUtils');
 const { getSubscriptions, addSubscription, deleteSubscription, getLatestEpisode, refreshSubscription } = require('./services/subscriptionService');
 
@@ -227,6 +227,8 @@ app.post('/api/subscriptions/:id/process-latest', async (req, res) => {
         );
 
         const savedFiles = result.savedFiles || [];
+        // 归档到服务仓内 output/博客转录/{节目名}/{期名}.md（人工分类后入权威库）
+        exportToBlogDir(savedFiles, podcastTitle, subscription.name || '');
         cleanupAudioFiles(originalAudioPath, audioFiles);
 
         if (sessionId) {
@@ -255,6 +257,8 @@ app.post('/api/subscriptions/:id/process-latest', async (req, res) => {
 
 // API路由
 app.post('/api/process-podcast', async (req, res) => {
+    // 用于错误路径下的音频清理（catch 块也需要访问，声明在 try 外）
+    let downloadedAudioPath = null;
     try {
         const { url, operation, audioLanguage, outputLanguage, sessionId } = req.body;
 
@@ -298,7 +302,9 @@ app.post('/api/process-podcast', async (req, res) => {
         }
 
         const originalAudioPath = podcastInfo.audioFilePath;
-        const podcastTitle = podcastInfo.title || 'Untitled Podcast';
+        downloadedAudioPath = originalAudioPath;
+        // 优先使用前端传入的真实期名（搜索流程带入），直接音频链接的 basename 无意义
+        const podcastTitle = req.body.episodeTitle || podcastInfo.title || 'Untitled Podcast';
 
         // 步骤2: 基于文件大小估算时长（用于初始预估）
         console.log('📊 估算音频时长...');
@@ -335,6 +341,9 @@ app.post('/api/process-podcast', async (req, res) => {
             console.log(`📁 ${file.type}: ${file.filename} (${formatSizeKB(file.size)})`);
         });
 
+        // 归档到服务仓内 output/博客转录/{节目名}/{期名}.md（不再直写权威库）
+        const exportedFiles = exportToBlogDir(savedFiles, podcastTitle, req.body.showName || '');
+
         // 步骤5: 清理音频临时文件
         cleanupAudioFiles(originalAudioPath, audioFiles);
 
@@ -352,13 +361,19 @@ app.post('/api/process-podcast', async (req, res) => {
                 podcastTitle: podcastTitle, // 播客标题
                 estimatedDuration: estimatedDuration, // 估算时长（秒）
                 actualDuration: result.audioDuration || result.duration, // 从Whisper获取的真实时长
-                savedFiles: savedFiles
+                savedFiles: savedFiles,
+                exportedFiles: exportedFiles
             }
         });
 
     } catch (error) {
         console.error('处理播客时出错:', error);
-        
+
+        // 出错也要清理已下载的音频，避免占用磁盘
+        if (downloadedAudioPath) {
+            cleanupAudioFiles(downloadedAudioPath, [downloadedAudioPath]);
+        }
+
         res.status(500).json({
             success: false,
             error: error.message || '服务器内部错误 / Internal server error'
@@ -566,6 +581,100 @@ app.post('/api/estimate-duration', async (req, res) => {
         });
     }
 });
+
+// 播客搜索端点（iTunes Search API，人机共用：页面搜索框 + 机器人 API）
+app.get('/api/search-podcasts', async (req, res) => {
+    try {
+        const q = (req.query.q || '').trim();
+        const limit = Math.min(parseInt(req.query.limit) || 15, 50);
+
+        if (!q) {
+            return res.status(400).json({
+                success: false,
+                error: '请提供搜索关键词 / Search query is required'
+            });
+        }
+
+        console.log(`🔍 搜索播客: "${q}"`);
+
+        const response = await axios.get('https://itunes.apple.com/search', {
+            params: {
+                term: q,
+                media: 'podcast',
+                entity: 'podcast',
+                country: 'CN',
+                limit
+            },
+            timeout: 15000,
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+            }
+        });
+
+        const shows = (response.data.results || [])
+            .filter(r => r.feedUrl) // 没有 RSS feed 的节目无法转录，过滤掉
+            .map(r => ({
+                collectionId: r.collectionId,
+                name: r.collectionName,
+                artist: r.artistName,
+                artwork: r.artworkUrl100,
+                feedUrl: r.feedUrl,
+                genres: r.genres || [],
+                episodeCount: r.trackCount || 0,
+                appleUrl: r.collectionViewUrl || ''
+            }));
+
+        console.log(`✅ 找到 ${shows.length} 个节目`);
+        res.json({ success: true, data: shows });
+
+    } catch (error) {
+        console.error('❌ 播客搜索失败:', error.message);
+        res.status(500).json({
+            success: false,
+            error: `搜索失败: ${error.message}`
+        });
+    }
+});
+
+// 播客剧集列表端点（解析 RSS 取最近剧集）
+app.get('/api/podcast-episodes', async (req, res) => {
+    try {
+        const feedUrl = req.query.feedUrl;
+        const limit = Math.min(parseInt(req.query.limit) || 10, 30);
+
+        if (!feedUrl) {
+            return res.status(400).json({
+                success: false,
+                error: '请提供 feedUrl 参数'
+            });
+        }
+
+        console.log(`📻 获取剧集列表: ${feedUrl}`);
+
+        const { parseRSSFeed } = require('./services/rssParser');
+        const items = await parseRSSFeed(feedUrl);
+
+        const episodes = items.slice(0, limit).map(it => ({
+            title: it.title,
+            pubDate: it.pubDate || '',
+            audioUrl: it.audioUrl,
+            description: (it.description || '').replace(/<[^>]*>/g, '').slice(0, 200)
+        }));
+
+        console.log(`✅ 返回 ${episodes.length} 集`);
+        res.json({ success: true, data: episodes });
+
+    } catch (error) {
+        console.error('❌ 剧集列表获取失败:', error.message);
+        res.status(500).json({
+            success: false,
+            error: `获取剧集失败: ${error.message}`
+        });
+    }
+});
+
+// 异步转录路由（机器人友好的任务式 API：start / status / result / start-url）
+app.use('/api/transcription', require('./routes/asyncTranscription'));
 
 // 错误处理中间件
 app.use((error, req, res, next) => {

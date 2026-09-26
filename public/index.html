@@ -377,6 +377,30 @@
             </div>
         </div>
 
+        <!-- Podcast Search Section -->
+        <div class="glass rounded-2xl shadow-xl border border-white/20 p-6 mb-6">
+            <h2 class="text-xl font-bold text-slate-800 flex items-center gap-2 mb-4">
+                <span>🔍</span>
+                <span id="searchTitle">搜索播客</span>
+            </h2>
+            <form onsubmit="searchPodcasts(event)" class="flex gap-2">
+                <input
+                    type="text"
+                    id="searchInput"
+                    placeholder="输入播客名称或关键词"
+                    class="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all text-slate-700 text-sm"
+                >
+                <button
+                    type="submit"
+                    id="searchBtn"
+                    class="gradient-bg text-white font-medium px-5 py-2.5 rounded-xl hover:shadow-lg transition-all text-sm whitespace-nowrap"
+                >
+                    <span id="searchBtnText">搜索</span>
+                </button>
+            </form>
+            <div id="searchResults" class="space-y-3 mt-4"></div>
+        </div>
+
         <!-- Main Form Card -->
         <div class="glass rounded-2xl shadow-xl border border-white/20 p-8 mb-8">
             <form id="podcastForm" onsubmit="processPodcast(event)">
@@ -391,6 +415,7 @@
                         id="podcastUrl" 
                         placeholder="https://example.com/podcast/episode"
                         class="w-full px-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all text-slate-700"
+                        oninput="this.dataset.showName='';this.dataset.episodeTitle=''"
                         required
                     >
                     <p class="text-xs text-slate-500 mt-2" id="urlHelper">
@@ -605,6 +630,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=3.0"></script>
+    <script src="script.js?v=3.2"></script>
 </body>
 </html>

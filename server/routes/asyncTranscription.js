@@ -7,7 +7,8 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const { processAudioWithOpenAI } = require('../services/openaiService');
-const { saveTranscriptionResults } = require('../utils/fileSaver');
+const { downloadPodcastAudio } = require('../services/podcastService');
+const { saveTranscriptionResults, exportToBlogDir, cleanupAudioFiles } = require('../utils/fileSaver');
 
 const router = express.Router();
 
@@ -78,6 +79,92 @@ router.post('/start', async (req, res) => {
 });
 
 /**
+ * 通过播客链接启动异步转录任务（机器人友好：下载 + 转录一步到位）
+ * POST /api/transcription/start-url
+ * body: { url, operation, outputLanguage, audioLanguage, diarize, title }
+ */
+router.post('/start-url', async (req, res) => {
+    try {
+        const { url, operation = 'transcribe_summarize', outputLanguage = 'zh', audioLanguage = 'auto', diarize = false, title, showName = '' } = req.body;
+
+        if (!url) {
+            return res.status(400).json({
+                success: false,
+                error: '缺少播客链接参数 / url is required'
+            });
+        }
+
+        // 生成任务ID
+        const taskId = `task_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+
+        // 初始化任务状态
+        tasks.set(taskId, {
+            id: taskId,
+            status: 'queued', // queued, downloading, processing, completed, failed
+            progress: 0,
+            url,
+            title: title || '',
+            showName,
+            filename: null,
+            operation,
+            outputLanguage,
+            audioLanguage,
+            diarize,
+            startTime: new Date(),
+            result: null,
+            error: null,
+            savedFiles: []
+        });
+
+        // 立即返回任务ID，不等待处理完成
+        res.json({
+            success: true,
+            taskId,
+            message: '转录任务已启动，请使用任务ID查询进度: GET /api/transcription/status/' + taskId
+        });
+
+        // 异步执行：先下载音频，再转录
+        (async () => {
+            const task = tasks.get(taskId);
+            try {
+                task.status = 'downloading';
+                task.progress = 5;
+                console.log(`📥 [${taskId}] 下载播客音频: ${url}`);
+
+                const podcastInfo = await downloadPodcastAudio(url);
+
+                task.title = task.title || podcastInfo.title || 'Untitled Podcast';
+                task.filename = path.basename(podcastInfo.audioFilePath);
+                console.log(`📥 [${taskId}] 下载完成: ${task.title}`);
+
+                await processTranscriptionAsync(
+                    taskId,
+                    podcastInfo.audioFilePath,
+                    operation === 'transcribe_summarize',
+                    outputLanguage,
+                    diarize,
+                    audioLanguage,
+                    task.title,
+                    task.showName
+                );
+            } catch (error) {
+                console.error(`❌ [${taskId}] 下载/转录失败:`, error.message);
+                task.status = 'failed';
+                task.error = error.message;
+                task.failedTime = new Date();
+            }
+        })();
+
+    } catch (error) {
+        console.error('启动转录任务失败:', error);
+        res.status(500).json({
+            success: false,
+            error: error.message || '启动任务失败'
+        });
+    }
+});
+
+/**
  * 查询任务状态
  * GET /api/transcription/status/:taskId
  */
@@ -100,6 +187,7 @@ router.get('/status/:taskId', (req, res) => {
             status: task.status,
             progress: task.progress,
             filename: task.filename,
+            title: task.title || '',
             operation: task.operation,
             startTime: task.startTime,
             savedFiles: task.savedFiles
@@ -148,7 +236,8 @@ router.get('/result/:taskId', (req, res) => {
         success: true,
         data: {
             ...task.result,
-            savedFiles: task.savedFiles
+            savedFiles: task.savedFiles,
+            exportedFiles: task.exportedFiles || []
         }
     });
 });
@@ -170,7 +259,7 @@ router.delete('/:taskId', (req, res) => {
 /**
  * 异步处理转录任务
  */
-async function processTranscriptionAsync(taskId, filePath, shouldSummarize, outputLanguage, diarize = false) {
+async function processTranscriptionAsync(taskId, filePath, shouldSummarize, outputLanguage, diarize = false, audioLanguage = null, podcastTitle = null, showName = '') {
     const task = tasks.get(taskId);
     if (!task) return;
 
@@ -183,7 +272,7 @@ async function processTranscriptionAsync(taskId, filePath, shouldSummarize, outp
 
         // 执行转录
         console.log(`🎤 处理文件: ${task.filename}`);
-        const result = await processAudioWithOpenAI([filePath], shouldSummarize, outputLanguage, null, null, null, null, null, null, diarize);
+        const result = await processAudioWithOpenAI([filePath], shouldSummarize, outputLanguage, null, audioLanguage, null, null, null, podcastTitle, diarize);
         
         task.progress = 80;
         
@@ -191,19 +280,29 @@ async function processTranscriptionAsync(taskId, filePath, shouldSummarize, outp
         console.log(`💾 保存转录结果...`);
         const tempDir = path.dirname(filePath);
         const savedFiles = saveTranscriptionResults(result, tempDir, shouldSummarize);
-        
+
+        // 归档到服务仓内 output/博客转录/{节目名}/{期名}.md（人工分类后入权威库）
+        const exportedFiles = exportToBlogDir(savedFiles, podcastTitle || task.title, showName);
+
+        // 清理音频文件，避免占用磁盘
+        cleanupAudioFiles(filePath, [filePath]);
+
         // 任务完成
         task.status = 'completed';
         task.progress = 100;
         task.result = result;
         task.savedFiles = savedFiles;
+        task.exportedFiles = exportedFiles;
         task.completedTime = new Date();
         
         console.log(`✅ 异步转录任务完成: ${taskId}`);
         
     } catch (error) {
         console.error(`❌ 异步转录任务失败: ${taskId}`, error);
-        
+
+        // 失败也要清理音频文件
+        cleanupAudioFiles(filePath, [filePath]);
+
         task.status = 'failed';
         task.error = error.message;
         task.failedTime = new Date();

@@ -39,7 +39,16 @@ const translations = {
         diarizeDisabled: "未启用",
         speakerCount: "识别说话人",
         langFlag: "🇨🇳",
-        langText: "中文"
+        langText: "中文",
+        searchTitle: "搜索播客",
+        searchBtnText: "搜索",
+        searching: "搜索中...",
+        searchEmpty: "未找到相关播客",
+        searchError: "搜索失败",
+        episodesBtn: "剧集",
+        episodesLoading: "加载剧集中...",
+        transcribeLatest: "转录最新",
+        transcribeEpisode: "转录"
     },
     en: {
         title: "Podcast Transcriber",
@@ -80,7 +89,16 @@ const translations = {
         diarizeDisabled: "Disabled",
         speakerCount: "Speakers detected",
         langFlag: "🇺🇸",
-        langText: "English"
+        langText: "English",
+        searchTitle: "Search Podcasts",
+        searchBtnText: "Search",
+        searching: "Searching...",
+        searchEmpty: "No podcasts found",
+        searchError: "Search failed",
+        episodesBtn: "Episodes",
+        episodesLoading: "Loading episodes...",
+        transcribeLatest: "Transcribe Latest",
+        transcribeEpisode: "Transcribe"
     }
 };
 
@@ -139,9 +157,16 @@ function updateUI() {
     
     // 更新placeholder
     const urlInput = document.getElementById('podcastUrl');
-    urlInput.placeholder = currentLang === 'zh' 
+    urlInput.placeholder = currentLang === 'zh'
         ? 'https://example.com/podcast/episode'
         : 'https://example.com/podcast/example';
+
+    const searchInput = document.getElementById('searchInput');
+    if (searchInput) {
+        searchInput.placeholder = currentLang === 'zh'
+            ? '输入播客名称或关键词，如：面基、知行小酒馆'
+            : 'Enter podcast name or keyword';
+    }
     
     // 更新进度页面的文本元素
     const progressElements = {
@@ -400,6 +425,8 @@ async function processPodcast(event) {
         audioLanguage: document.getElementById('audioLanguage').value,
         outputLanguage: document.getElementById('outputLanguage').value,
         diarize: document.getElementById('diarizeToggle').checked,
+        showName: document.getElementById('podcastUrl').dataset.showName || '',
+        episodeTitle: document.getElementById('podcastUrl').dataset.episodeTitle || '',
         sessionId: sessionId
     };
     
@@ -1328,4 +1355,165 @@ function updateProgressDisplay() {
     if (smartProgressBar) {
         smartProgressBar.updateProgressDisplay(smartProgressBar.currentProgress);
     }
+}
+
+// ==================== 播客搜索 ====================
+
+// 翻译快捷读取（用于动态渲染的内容，无对应元素 id）
+function T(key) {
+    return (translations[currentLang] && translations[currentLang][key]) || key;
+}
+
+let searchShows = [];      // 当前搜索结果
+let searchEpisodes = {};   // showIdx -> 剧集数组（缓存）
+
+async function searchPodcasts(event) {
+    event.preventDefault();
+
+    const input = document.getElementById('searchInput');
+    const q = input.value.trim();
+    if (!q) return;
+
+    const resultsDiv = document.getElementById('searchResults');
+    resultsDiv.innerHTML = `<div class="text-center py-6 text-slate-500">${T('searching')}</div>`;
+
+    try {
+        const resp = await fetch(`/api/search-podcasts?q=${encodeURIComponent(q)}`);
+        const result = await resp.json();
+        if (!result.success) throw new Error(result.error || 'search failed');
+
+        searchShows = result.data || [];
+        searchEpisodes = {}; // 清空剧集缓存
+        renderSearchResults();
+    } catch (e) {
+        resultsDiv.innerHTML = `<div class="text-center py-6 text-red-500">${T('searchError')}: ${escapeHtml(e.message)}</div>`;
+    }
+}
+
+function renderSearchResults() {
+    const resultsDiv = document.getElementById('searchResults');
+
+    if (!searchShows.length) {
+        resultsDiv.innerHTML = `<div class="text-center py-6 text-slate-500">${T('searchEmpty')}</div>`;
+        return;
+    }
+
+    resultsDiv.innerHTML = searchShows.map((show, idx) => `
+        <div class="bg-slate-50 rounded-xl p-4 border border-slate-200">
+            <div class="flex items-center gap-3">
+                <img src="${escapeHtml(show.artwork || '')}" alt=""
+                     class="w-14 h-14 rounded-lg flex-shrink-0 bg-slate-200"
+                     onerror="this.style.visibility='hidden'">
+                <div class="flex-1 min-w-0">
+                    <div class="font-medium text-slate-800 truncate">${escapeHtml(show.name)}</div>
+                    <div class="text-sm text-slate-500 truncate">${escapeHtml(show.artist || '')}</div>
+                </div>
+                <div class="flex gap-2 flex-shrink-0">
+                    <button type="button" onclick="toggleEpisodes(${idx})"
+                            class="text-sm text-blue-600 hover:text-blue-700 font-medium px-3 py-1.5 rounded-lg hover:bg-blue-50 border border-blue-200 transition-all">
+                        ${T('episodesBtn')}
+                    </button>
+                    <button type="button" onclick="transcribeLatest(${idx})"
+                            class="text-sm bg-blue-600 text-white hover:bg-blue-700 font-medium px-3 py-1.5 rounded-lg transition-all">
+                        ${T('transcribeLatest')}
+                    </button>
+                </div>
+            </div>
+            <div id="episodes-${idx}" class="hidden mt-3 space-y-2"></div>
+        </div>
+    `).join('');
+}
+
+async function toggleEpisodes(showIdx) {
+    const container = document.getElementById(`episodes-${showIdx}`);
+
+    // 已展开则收起
+    if (!container.classList.contains('hidden')) {
+        container.classList.add('hidden');
+        return;
+    }
+    container.classList.remove('hidden');
+
+    // 有缓存直接渲染
+    if (searchEpisodes[showIdx]) {
+        renderEpisodes(showIdx);
+        return;
+    }
+
+    container.innerHTML = `<div class="text-sm text-slate-500 py-2 px-1">${T('episodesLoading')}</div>`;
+    try {
+        const show = searchShows[showIdx];
+        const resp = await fetch(`/api/podcast-episodes?feedUrl=${encodeURIComponent(show.feedUrl)}&limit=10`);
+        const result = await resp.json();
+        if (!result.success) throw new Error(result.error || 'failed');
+
+        searchEpisodes[showIdx] = result.data || [];
+        renderEpisodes(showIdx);
+    } catch (e) {
+        container.innerHTML = `<div class="text-sm text-red-500 py-2 px-1">${T('searchError')}: ${escapeHtml(e.message)}</div>`;
+    }
+}
+
+function renderEpisodes(showIdx) {
+    const container = document.getElementById(`episodes-${showIdx}`);
+    const episodes = searchEpisodes[showIdx] || [];
+
+    if (!episodes.length) {
+        container.innerHTML = `<div class="text-sm text-slate-500 py-2 px-1">${T('searchEmpty')}</div>`;
+        return;
+    }
+
+    container.innerHTML = episodes.map((ep, epIdx) => `
+        <div class="flex items-center gap-3 bg-white rounded-lg p-3 border border-slate-100">
+            <div class="flex-1 min-w-0">
+                <div class="text-sm font-medium text-slate-700 truncate">${escapeHtml(ep.title)}</div>
+                <div class="text-xs text-slate-400">${escapeHtml(formatPubDate(ep.pubDate))}</div>
+            </div>
+            <button type="button" onclick="transcribeEpisode(${showIdx}, ${epIdx})"
+                    class="text-xs bg-blue-600 text-white hover:bg-blue-700 font-medium px-3 py-1.5 rounded-lg transition-all flex-shrink-0">
+                ${T('transcribeEpisode')}
+            </button>
+        </div>
+    `).join('');
+}
+
+// 转录最新一集（剧集列表的第一项）
+async function transcribeLatest(showIdx) {
+    if (!searchEpisodes[showIdx] || !searchEpisodes[showIdx].length) {
+        try {
+            const show = searchShows[showIdx];
+            const resp = await fetch(`/api/podcast-episodes?feedUrl=${encodeURIComponent(show.feedUrl)}&limit=1`);
+            const result = await resp.json();
+            if (!result.success || !result.data || !result.data.length) {
+                throw new Error(result.error || 'no episodes');
+            }
+            searchEpisodes[showIdx] = result.data;
+        } catch (e) {
+            alert(T('searchError') + ': ' + e.message);
+            return;
+        }
+    }
+    transcribeEpisode(showIdx, 0);
+}
+
+// 转录指定剧集：把音频直链填入主页表单并提交，复用现有转录流程（进度条/SSE/语言设置不变）
+function transcribeEpisode(showIdx, epIdx) {
+    const ep = (searchEpisodes[showIdx] || [])[epIdx];
+    if (!ep || !ep.audioUrl) return;
+
+    const urlInput = document.getElementById('podcastUrl');
+    urlInput.value = ep.audioUrl;
+    // 记录节目名和期名，供后端归档到 博客转录/{节目名}/{期名}.md
+    urlInput.dataset.showName = (searchShows[showIdx] || {}).name || '';
+    urlInput.dataset.episodeTitle = ep.title || '';
+
+    const form = document.getElementById('podcastForm');
+    form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    form.requestSubmit();
+}
+
+function formatPubDate(s) {
+    if (!s) return '';
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? s : d.toLocaleDateString(currentLang === 'zh' ? 'zh-CN' : 'en-US');
 }
