@@ -1,0 +1,211 @@
+{
+  "version": "2026-10-15",
+  "note": "周度转录订阅清单。categorize 为八大兴趣领域之一；cadence: weekly=取近7天全部新集, daily_cap1=每周只取最新1期; proxy=true 的源抓取和音频下载都走本地代理; type=xiaoyuzhou 走小宇宙页面抓取（无公开RSS）；include_all=true 豁免相关性初筛（币/链排除仍生效）。增删节目直接改本文件即可。",
+  "feeds": [
+    {
+      "name": "芯片早餐",
+      "category": "半导体产业链",
+      "type": "xiaoyuzhou",
+      "url": "https://www.xiaoyuzhoufm.com/podcast/695245b9ee7af59ccf1f7384",
+      "cadence": "daily_cap1",
+      "proxy": false
+    },
+    {
+      "name": "The Circuit",
+      "category": "半导体产业链",
+      "rss": "https://feeds.transistor.fm/the-circuit",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "硅谷101",
+      "category": "半导体产业链",
+      "rss": "https://feeds.fireside.fm/sv101/rss",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "The Robot Report",
+      "category": "具身智能",
+      "rss": "https://feeds.soundcloud.com/users/soundcloud:users:830627836/sounds.rss",
+      "cadence": "weekly",
+      "proxy": true
+    },
+    {
+      "name": "晚点聊 LateTalk",
+      "category": "具身智能",
+      "rss": "https://feeds.fireside.fm/latetalk/rss",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "No Priors",
+      "category": "具身智能",
+      "rss": "https://feeds.megaphone.fm/nopriors",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "Main Engine Cut Off",
+      "category": "商业航天",
+      "rss": "https://feeds.simplecast.com/Zg9AF5cA",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "Valley of Depth",
+      "category": "商业航天",
+      "rss": "https://feeds.simplecast.com/1Z_sgbtH",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "The Aerospace Advantage",
+      "category": "商业航天",
+      "rss": "https://feed.podbean.com/mitchellinstituteaerospaceadvantage/feed.xml",
+      "cadence": "weekly",
+      "proxy": true
+    },
+    {
+      "name": "ChinaTalk",
+      "category": "中美关系",
+      "rss": "https://feeds.megaphone.fm/CHTAL4990341033",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "Sinica",
+      "category": "中美关系",
+      "rss": "https://rss.art19.com/sinica",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "Sharp China",
+      "category": "中美关系",
+      "rss": "https://api.substack.com/feed/podcast/2/s/40252.rss",
+      "cadence": "weekly",
+      "proxy": true
+    },
+    {
+      "name": "Middle East Focus",
+      "category": "中东冲突",
+      "rss": "https://middleeastinst.libsyn.com/rss",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "War on the Rocks",
+      "category": "中东冲突",
+      "rss": "https://rss.libsyn.com/shows/70702/destinations/298196.xml",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "Columbia Energy Exchange",
+      "category": "油气",
+      "rss": "https://columbiaenergyexchange.libsyn.com/rss",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "The Energy Gang",
+      "category": "油气",
+      "rss": "https://rss.art19.com/the-energy-gang",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "Odd Lots",
+      "category": "宏观与市场",
+      "rss": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/8a94442e-5a74-4fa2-8b8d-ae27003a8d6b/982f5071-765c-403d-969d-ae27003a8d83/podcast.rss",
+      "cadence": "weekly",
+      "proxy": true
+    },
+    {
+      "name": "Exchanges at Goldman Sachs",
+      "category": "宏观与市场",
+      "rss": "https://feeds.megaphone.fm/GLD9218176758",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "Macro Voices",
+      "category": "宏观与市场",
+      "rss": "https://feed.podbean.com/macrovoices/feed.xml",
+      "cadence": "weekly",
+      "proxy": true
+    },
+    {
+      "name": "Bloomberg Surveillance",
+      "category": "宏观与市场",
+      "rss": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/8e704079-ca57-4eac-9741-ae27003e2b7f/9739700c-72c3-4176-ae55-ae27003e2b96/podcast.rss",
+      "cadence": "daily_cap1",
+      "proxy": true
+    },
+    {
+      "name": "起朱楼宴宾客",
+      "category": "宏观与市场",
+      "rss": "https://feed.xyzfm.space/ahng8d9qlywl",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "面基",
+      "category": "宏观与市场",
+      "rss": "https://feed.xyzfm.space/6hpdgggtxpxb",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "中金研究院",
+      "category": "宏观与市场",
+      "rss": "https://www.ximalaya.com/album/51906044.xml",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "声动早咖啡",
+      "category": "宏观与市场",
+      "rss": "https://www.ximalaya.com/album/51076156.xml",
+      "cadence": "daily_cap1",
+      "proxy": false
+    },
+    {
+      "name": "精分派",
+      "category": "宏观与市场",
+      "rss": "https://feed.xyzfm.space/4ubjc7gyw36a",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "AgriTalk",
+      "category": "农业产业链",
+      "rss": "https://www.omnycontent.com/d/playlist/1d004633-2e9e-47f1-9b89-a754011a2aa9/d3ba7031-c040-46d0-989d-a75800efd850/e50771fb-e99c-4188-8ef4-a75800f02002/podcast.rss",
+      "cadence": "daily_cap1",
+      "proxy": true,
+      "include_all": true
+    },
+    {
+      "name": "Agtech - So What?",
+      "category": "农业产业链",
+      "rss": "https://feeds.simplecast.com/9_1eLYd_",
+      "cadence": "weekly",
+      "proxy": false
+    },
+    {
+      "name": "Future of Agriculture",
+      "category": "农业产业链",
+      "rss": "https://feeds.captivate.fm/future-of-agriculture/",
+      "cadence": "weekly",
+      "proxy": false
+    }
+  ],
+  "retired": [
+    {
+      "name": "Ag Future",
+      "rss": "https://feed.podbean.com/agfuture/feed.xml",
+      "reason": "2024-05 起停更，2026-10-15 移除"
+    }
+  ]
+}
